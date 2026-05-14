@@ -12,8 +12,7 @@
     "test-android": "PLATFORM=android npm run test-device",
     "test-ios": "PLATFORM=ios npm run test-device",
     "test-device": "npm run build && RUN=0 npm run build-test && bash ./bin/run-and-test-appium.sh",
-    "test-perf": "bash ./bin/test-perf.sh",
-    "prepublish": "npm run build"
+    "test-perf": "bash ./bin/test-perf.sh"
   },
   "cordova": {
     "id": "cordova-plugin-sqlite-2",

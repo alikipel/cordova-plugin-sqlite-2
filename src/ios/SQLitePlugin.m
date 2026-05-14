@@ -36,40 +36,67 @@
                     error: nil];
 }
 
--(NSString*) getDatabaseDir {
+// [OTOROUTE_PATH_COMPAT 2026-05-14] Honor iosDatabaseLocation parameter (compat with cordova-sqlite-evcore-extbuild-free)
+-(NSString*) getDatabaseDirForLocation:(NSString*)location {
     NSString *libDir = [NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES) objectAtIndex: 0];
-    return [libDir stringByAppendingPathComponent:@"NoCloud"];
+    if ([location isEqualToString:@"Documents"]) {
+        NSString *docDir = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) objectAtIndex: 0];
+        return docDir;
+    } else if ([location isEqualToString:@"Library"]) {
+        return libDir;
+    } else {
+        // 'default' / 'nosync' -> Library/LocalDatabase (matches cordova-sqlite-storage default)
+        NSString *nosync = [libDir stringByAppendingPathComponent:@"LocalDatabase"];
+        // ensure exists + no-iCloud-backup flag
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if (![fm fileExistsAtPath:nosync]) {
+            [fm createDirectoryAtPath:nosync withIntermediateDirectories:YES attributes:nil error:nil];
+            NSURL *nosyncURL = [NSURL fileURLWithPath:nosync];
+            [nosyncURL setResourceValue:[NSNumber numberWithBool:YES] forKey:NSURLIsExcludedFromBackupKey error:nil];
+        }
+        return nosync;
+    }
 }
 
--(id) getPathForDB:(NSString *)dbName {
+-(NSString*) getDatabaseDir {
+    return [self getDatabaseDirForLocation:@"default"];
+}
 
+-(id) getPathForDB:(NSString *)dbName withLocation:(NSString*)location {
     // special case for in-memory databases
     if ([dbName isEqualToString:@":memory:"]) {
         return dbName;
     }
-    // otherwise use this location, which matches the old SQLite Plugin behavior
-    // and ensures no iCloud backup, which is apparently disallowed for SQLite dbs
-    return [[self getDatabaseDir] stringByAppendingPathComponent: dbName];
+    return [[self getDatabaseDirForLocation:location] stringByAppendingPathComponent: dbName];
 }
 
--(NSValue*)openDatabase: (NSString*)dbName {
-    logDebug(@"opening DB: %@", dbName);
-    NSValue *cachedDB = [cachedDatabases objectForKey:dbName];
+-(id) getPathForDB:(NSString *)dbName {
+    return [self getPathForDB:dbName withLocation:@"default"];
+}
+
+-(NSValue*)openDatabase:(NSString*)dbName withLocation:(NSString*)location {
+    logDebug(@"opening DB: %@ at location: %@", dbName, location);
+    NSString *cacheKey = [NSString stringWithFormat:@"%@|%@", dbName, location ?: @"default"];
+    NSValue *cachedDB = [cachedDatabases objectForKey:cacheKey];
     if (cachedDB == nil) {
         logDebug(@"opening new db");
-        NSString *fullDbPath = [self getPathForDB: dbName];
+        NSString *fullDbPath = [self getPathForDB:dbName withLocation:location];
         logDebug(@"full path: %@", fullDbPath);
         const char *sqliteName = [fullDbPath UTF8String];
         sqlite3 *db;
         if (sqlite3_open(sqliteName, &db) != SQLITE_OK) {
-            logDebug(@"cannot open database: %@", dbName); // shouldn't happen
+            logDebug(@"cannot open database: %@", dbName);
         };
         cachedDB = [NSValue valueWithPointer:db];
-        [cachedDatabases setObject: cachedDB forKey: dbName];
+        [cachedDatabases setObject:cachedDB forKey:cacheKey];
     } else {
         logDebug(@"re-using existing db");
     }
     return cachedDB;
+}
+
+-(NSValue*)openDatabase:(NSString*)dbName {
+    return [self openDatabase:dbName withLocation:@"default"];
 }
 
 -(void) exec: (CDVInvokedUrlCommand*)command {
@@ -85,12 +112,20 @@
     NSString *dbName = [command.arguments objectAtIndex:0];
     NSArray *sqlQueries = [command.arguments objectAtIndex:1];
     BOOL readOnly = [[command.arguments objectAtIndex:2] boolValue];
+    // [OTOROUTE_PATH_COMPAT 2026-05-14] location is now arg[3]
+    NSString *location = nil;
+    if ([command.arguments count] > 3) {
+        id locArg = [command.arguments objectAtIndex:3];
+        if ([locArg isKindOfClass:[NSString class]]) {
+            location = (NSString*)locArg;
+        }
+    }
     long numQueries = [sqlQueries count];
     NSArray *sqlResult;
     int i;
     logDebug(@"dbName: %@", dbName);
     @synchronized(self) {
-        NSValue *databasePointer = [self openDatabase:dbName];
+        NSValue *databasePointer = [self openDatabase:dbName withLocation:location];
         sqlite3 *db = [databasePointer pointerValue];
         NSMutableArray *sqlResults = [NSMutableArray arrayWithCapacity:numQueries];
 

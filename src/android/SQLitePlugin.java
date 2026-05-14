@@ -187,7 +187,11 @@ public class SQLitePlugin extends CordovaPlugin {
       if (":memory:".equals(name)) {
         database = SQLiteDatabase.openOrCreateDatabase(name, null);
       } else {
-        File file = new File(cordova.getActivity().getFilesDir(), name);
+        // [OTOROUTE_PATH_COMPAT 2026-05-14] Use databases/ path for compat with cordova-sqlite-evcore-extbuild-free (canli plugin)
+        File file = cordova.getActivity().getDatabasePath(name);
+        if (file.getParentFile() != null && !file.getParentFile().exists()) {
+          file.getParentFile().mkdirs();
+        }
         database = SQLiteDatabase.openOrCreateDatabase(file, null);
       }
       DATABASES.put(name, database);
